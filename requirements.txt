@@ -1,0 +1,8 @@
+# Needed for PDF checks (pdfplumber also installs Pillow, used for all image checks).
+# Word, HTML, Markdown, JSON and text checks use the standard library only.
+pdfplumber>=0.10   # render-and-compare check, image placement (brings pypdfium2 + Pillow)
+pypdf>=4.0         # PDF structure, annotations, metadata, image extraction
+# numpy>=1.24      # optional: faster PDF render check
+
+# To run the tests (tests/run_tests.py) also install:
+# python-docx reportlab, and pypdf>=5 (the tests build an incrementally edited PDF)

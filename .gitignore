@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+pi-views/
+*.report.md
+*.report.json
