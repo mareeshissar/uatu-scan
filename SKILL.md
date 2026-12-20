@@ -60,7 +60,7 @@ normal). If the user gave no task, use `general` and say so in the report.
 
 ### Step 2. Run the scanner
 
-The scripts live in `scripts/` next to this file. They need Python 3.9+. PDF
+The scripts live in `scripts/` next to this file. They need Python 3.10+. PDF
 checks need two libraries (they also bring Pillow, used for images); everything
 else uses the standard library:
 

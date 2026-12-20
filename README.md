@@ -42,7 +42,7 @@ writes a report for you to review.
 
 ## Use the scanner directly
 
-Python 3.9 or newer. PDF checks need two libraries (they also install Pillow,
+Python 3.10 or newer. PDF checks need two libraries (they also install Pillow,
 used for images); everything else uses the standard library.
 
 ```bash
@@ -70,7 +70,7 @@ python tests/run_tests.py
 
 The tests build sample files with planted injections (and clean files that must
 stay quiet) and check every one. CI runs them on Linux and Windows with Python
-3.9 to 3.13.
+3.10 to 3.14.
 
 ## Background
 
