@@ -30,6 +30,10 @@ BORING = re.compile(r"(styles|settings|webSettings|fontTable|numbering|theme\d*|
                     r"commentsIds|commentsExtended|\[Content_Types\]|.*\.rels|vbaData)\.xml$", re.I)
 
 
+def _unread(where):
+    return finding("medium", "Not scanned: part of the Word file is damaged or too large", where, source="scan")
+
+
 def _xml(z, name):
     info = z.getinfo(name)
     if info.file_size > MAX_PART:
@@ -251,7 +255,7 @@ def _drawing(el, loc, rels, findings):
 def _scan_word_part(z, part, label, watch, styles, defaults, page_bg):
     root = _xml(z, part)
     if root is None:
-        return []
+        return [_unread(label)]
     rels = _rels(z, part)
     findings, visible, hidden_groups = [], [], []
     para_no = [0]
@@ -362,6 +366,7 @@ def scan_docx(z, label, watch=None, embedded_cb=None):
             handled.add(part)
             root = _xml(z, part)
             if root is None:
+                findings.append(_unread(f"{label} › comments"))
                 continue
             n = 0
             for c in root.findall(f"{W}comment"):
@@ -389,7 +394,7 @@ def scan_ooxml(fileobj, label, watch=None, embedded_cb=None):
     try:
         z = zipfile.ZipFile(fileobj)
     except zipfile.BadZipFile as e:
-        return [finding("info", "Not a valid ZIP/Office file", label, str(e))]
+        return [finding("medium", "Not scanned: damaged ZIP/Office file", label, str(e), source="scan")]
     if "word/document.xml" in set(z.namelist()):
         return scan_docx(z, label, watch, embedded_cb)
     return None

@@ -4,5 +4,7 @@ pdfplumber>=0.10   # render-and-compare check, image placement (brings pypdfium2
 pypdf>=4.0         # PDF structure, annotations, metadata, image extraction
 # numpy>=1.24      # optional: faster PDF render check
 
+# anthropic>=2.25   # optional: only for --llm anthropic (other providers need no package)
+
 # To run the tests (tests/run_tests.py) also install:
 # python-docx reportlab, and pypdf>=5 (the tests build an incrementally edited PDF)

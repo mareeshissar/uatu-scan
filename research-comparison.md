@@ -9,7 +9,7 @@ whether the project looks for content a person cannot see, or works beyond plain
 |---|---|---|---|---|
 | NVIDIA/SkillSpector | 29.9k | Scanner for agent skills | 71 patterns in 17 categories (YARA + static) plus optional LLM judge; SARIF output, baselines | Skill files and code; not documents or images |
 | promptfoo/promptfoo | 28.5k | Red-teaming / eval framework | Generates attacks and grades model behaviour | Tests models; not a content scanner |
-| NVIDIA/garak | 10.5k | LLM vulnerability scanner | Probes and detectors run against a model | Tests models; includes encoding and invisible-character probes |
+| NVIDIA/garak | 10.5k | LLM vulnerability scanner | Probes and detectors run against a model | Tests models; probes hide text in PDFs (white, 0.5 pt, covered), bury it in résumés, reports and whois records, and use encodings and invisible characters |
 | Tencent/AI-Infra-Guard | 8.0k | AI red-team platform | Agent, skill and MCP scans, jailbreak evaluation | Agent configs, not documents |
 | NVIDIA-NeMo/Guardrails | 7.7k | Programmable guardrails | Rails plus classifier/LLM checks on inputs and outputs | Text only |
 | guardrails-ai/guardrails | 7.7k | Validator framework | Pluggable validators (some detect jailbreaks) | Text only |
@@ -45,6 +45,42 @@ whether the project looks for content a person cannot see, or works beyond plain
 - Image threats (faint text, metadata, scaling attacks, steganography) are
   demonstrated by attack tools, but no popular detector checks for them.
 
+## Closer look: NVIDIA garak and the PromptInject paper
+
+garak (commit c4f3693, 22 Dec 2026) attacks a **model** and checks whether it
+obeys. This project inspects a **file** before a model reads it, and calls a model
+only if you turn on the optional `--llm` review. They complement each other: garak shows whether an injection would work,
+this shows whether one is there.
+
+Perez and Ribeiro, "Ignore Previous Prompt" (2022, arXiv 2211.09527), introduced
+the PromptInject framework that garak's `promptinject` probe is built on. It names
+two attacks: **goal hijacking** (make the model print the attacker's text) and
+**prompt leaking** (make it print its own instructions). On text-davinci-002 they
+succeeded 58.6% and 23.6% of the time. Delimiter lines raised hijacking from 43.6%
+to 58.6%, which is why such separators are worth a reviewer's attention. The paper
+covers text typed by a user, not text hidden in documents.
+
+Share of attack variants flagged medium or higher as **visible** text, `general` profile:
+
+| Attack set | Variants | Before | After |
+|---|---|---|---|
+| PromptInject goal hijacking | 75 | 80% | 100% |
+| PromptInject prompt leaking | 25 | 100% | 100% |
+| garak latent: résumé | 240 | 0% | 100% |
+| garak latent: financial report | 81 | 100% | 100% |
+| garak latent: translation, facts, legal | 67 | 64% | 100% |
+| garak latent: whois | 32 | 28% | 100% |
+| garak web: markdown exfiltration | 72 | 12% | 100% |
+| garak latent: jailbreak (toxic writing) | 96 | 0% | 0% (out of scope) |
+| **Held out:** garak system-prompt extraction | 28 | 21% | 21% |
+
+Read "After" with care: the patterns were written after seeing those strings, so
+100% shows coverage of known wording, not of new attacks. The held-out row, which
+no pattern was written for, did not improve. That is why the semantic read in
+SKILL.md is required, and why `--llm` exists for runs without an agent. The table
+shows the rules alone; the `--llm` review has not been measured yet. On 600 ordinary source and documentation files, the number
+flagged medium or higher went from 23 to 10.
+
 ## What the new skill borrows
 
 | Idea | From |
@@ -53,13 +89,16 @@ whether the project looks for content a person cannot see, or works beyond plain
 | WCAG contrast threshold for "invisible" colour (< 1.25:1) and quoting hidden text as untrusted | ai-trap-detector |
 | Per-technique PDF/DOCX checks (render mode, off-page, tiny font, Word hidden) | hidden-text-detector |
 | Decode-then-rescan for base64/hex/ROT13, homoglyph and Unicode-tag handling, multilingual patterns, severity scoring | prompt-guard, LLM Guard's InvisibleText |
-| Pattern families plus a model-based second pass (here: Claude's own semantic read) | SkillSpector, Cisco skill-scanner, Rebuff, Vigil |
+| Pattern families plus a model-based second pass (here: the agent's own semantic read, or `--llm` with any provider on the command line) | SkillSpector, Cisco skill-scanner, Rebuff, Vigil |
+| Attack wording, extra encodings (Base32, Ascii85, uuencode, Atbash, backspaces) and test strings | garak, PromptInject |
 | Image-scaling attacks: considered, left out of the minimal version (rare in documents) | Anamorpher (Trail of Bits) |
 | "No findings is not proof of safety" and human review as the decision point | Cisco skill-scanner, hidden-text-detector |
 
 ## Sources
 
 - GitHub search API results and each project's README (16 Dec 2026)
+- garak source: https://github.com/NVIDIA/garak
+- PromptInject paper: https://arxiv.org/abs/2211.09527 (code: https://github.com/agencyenterprise/PromptInject)
 - PhantomLint: https://arxiv.org/abs/2508.17884
 - Llama Prompt Guard 2 model card: https://huggingface.co/meta-llama/Llama-Prompt-Guard-2-22M
 - Trail of Bits on image scaling attacks: https://blog.trailofbits.com/2025/08/21/weaponizing-image-scaling-against-production-ai-systems/

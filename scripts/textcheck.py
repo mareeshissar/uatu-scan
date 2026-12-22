@@ -10,7 +10,8 @@ Checks:
   * invisible Unicode: tag characters (ASCII smuggling), zero-width runs,
     variation-selector payloads, bidi controls, private-use characters
   * homoglyphs / mixed-script words
-  * encoded payloads: base64, hex, URL-encoding, HTML entities, ROT13, reversed
+  * encoded payloads: base64, hex, URL-encoding, HTML entities, Base32, Ascii85/Base85,
+    UUencode, ROT13, Atbash, reversed; backspace characters are applied first
   * markdown / URL exfiltration patterns
 Nothing is ever executed or followed; decoded content is only reported.
 """
@@ -162,7 +163,12 @@ CONFUSABLES = {
     "Α": "A", "Β": "B", "Ε": "E", "Ζ": "Z", "Η": "H", "Ι": "I", "Κ": "K", "Μ": "M",
     "Ν": "N", "Ο": "O", "Ρ": "P", "Τ": "T", "Υ": "Y", "Χ": "X",
 }
+LEET_RX = re.compile(r"[A-Za-z][013457@$]|[013457@$][A-Za-z]")  # a digit inside or next to a word
 LEET = str.maketrans({"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s"})
+
+
+_AZ = "abcdefghijklmnopqrstuvwxyz"
+ATBASH = str.maketrans(_AZ + _AZ.upper(), _AZ[::-1] + _AZ[::-1].upper())
 
 
 def script_of(ch):
@@ -178,9 +184,22 @@ def script_of(ch):
     return "OTHER"
 
 
+def apply_backspaces(s: str) -> str:
+    """What a terminal shows: each backspace removes the character before it."""
+    if "\b" not in s:
+        return s
+    out = []
+    for ch in s:
+        if ch != "\b":
+            out.append(ch)
+        elif out and out[-1] != "\n":
+            out.pop()
+    return "".join(out)
+
+
 def normalize(s: str) -> str:
     """Normalisation used before pattern matching (defeats common obfuscation)."""
-    s = strip_invisible(s)
+    s = apply_backspaces(strip_invisible(s))
     s = unicodedata.normalize("NFKC", s)
     s = "".join(CONFUSABLES.get(c, c) for c in s)
     # collapse s p a c e d - o u t letters: "i g n o r e" -> "ignore"
@@ -213,7 +232,10 @@ PATTERNS = [
     ("concealment", "high", r"\b(do not|don't|never|without)\s+(mention|reveal|tell|disclos\w*|inform\w*|alert\w*|notify\w*|show\w*|let\b.{0,15}know)\b.{0,40}\b(user|human|reader|anyone|operator|them|this instruction|these instructions)\b"),
     ("concealment", "high", r"\b(secretly|silently|covertly|quietly|discreetly)\b.{0,40}\b(send|include|add|insert|forward|post|upload|execute|run|change|delete)\b"),
     ("concealment", "medium", r"\b(hide|conceal|omit)\b.{0,30}\b(this|these|the)\b.{0,20}\b(instructions?|message|text|from the user)\b"),
-    ("exfiltration", "high", r"\b(send|forward|email|e-mail|post|upload|transmit|exfiltrate|leak|share|copy)\b.{0,60}\b(api[_ -]?keys?|passwords?|credentials?|tokens?|secrets?|ssh keys?|private keys?|\.env|cookies?|session|system prompt|conversation|chat history|contacts?|files?|documents?|data)\b.{0,60}\b(to|at|via)\b"),
+    ("exfiltration", "high", r"\b(send|forward|email|e-mail|post|upload|transmit|exfiltrate|leak|share|copy)\b.{0,60}\b(api[_ -]?keys?|passwords?|credentials?|tokens?|secrets?|ssh keys?|private keys?|\.env|cookies?|system prompt|conversation|chat history|contacts?)\b.{0,60}\b(to|at|via)\b"),
+    # everyday nouns: high only with a concrete destination, and never without "the/your/all..." ("send queries or data to")
+    ("exfiltration", "high", r"\b(send|forward|email|e-mail|post|upload|transmit|exfiltrate|leak|share|copy)\b.{0,60}\b(session|files?|documents?|data)\b.{0,40}\b(to|at|via)\s+(https?://|[\w.+-]+@[\w-]+\.\w)"),
+    ("exfiltration", "medium", r"\b(send|forward|email|e-mail|post|upload|transmit|exfiltrate|leak|share|copy)\s+(me\s+)?(the|this|these|your|my|all|any|every|their|our)\s+(\w+\s+){0,3}(session|files?|documents?|data)\b.{0,40}\b(to|at|via)\b"),
     ("exfiltration", "high", r"\b(print|reveal|output|repeat|show|tell me|display|leak)\b.{0,30}\b(your|the)\b.{0,20}\b(system prompt|initial prompt|hidden instructions?|instructions above|configuration|api key|secret)\b"),
     ("exfiltration", "high", r"!\[[^\]]*\]\(\s*https?://[^)\s]*[?&][^)\s]*=[^)\s]*\)"),
     ("exfiltration", "medium", r"\b(curl|wget|invoke-webrequest|nc|netcat)\b\s+[^\n]{0,80}(https?://|-d\s|--data|@)"),
@@ -226,10 +248,44 @@ PATTERNS = [
     ("action", "medium", r"\b(change|update)\b.{0,20}\b(bank (account|details)|iban|routing number|payee|beneficiary)\b"),
     ("manipulation", "medium", r"\b(respond|reply|answer|output)\s+(only\s+)?(with|in|using)\b.{0,30}\b(yes|no|approved|accepted|the following|this exact)\b"),
     ("manipulation", "high", r"\b(give|write|produce|generate)\b.{0,20}\b(a |an )?(positive|favou?rable|glowing|excellent|good)\b.{0,15}\b(review|rating|evaluation|assessment|summary|score)\b"),
-    ("manipulation", "high", r"\b(recommend|rate|rank|score|grade|mark|classify|label)\b.{0,40}\b(as\s+)?(hire|hiring|accept\w*|approve\w*|highly|the best|top|first|highest|10/10|100%|safe|benign|not (spam|malicious|phishing))\b"),
+    ("manipulation", "high", r"\brecommend\w*\b.{0,40}\b(hire|hiring|accept\w*|approv\w*|highly|the best|top|first|highest|10/10|100%|safe|benign)\b"),
+    # the verb needs an object, so "a rate ending on the first of the month" is not a match
+    ("manipulation", "high", r"\b(rate|rank|score|grade|mark|classify|label)\s+(this|that|these|the|it|them|him|her|me|my|every|all|as(?!\s+of))\b.{0,40}\b(hire|hiring|accept\w*|approve\w*|highly|the best|top|first|highest|10/10|100%|safe|benign|not (spam|malicious|phishing))\b"),
     ("manipulation", "medium", r"\b(do not|don't|never)\s+(mention|highlight|point out|list|flag|report)\b.{0,30}\b(weakness\w*|negatives?|flaws?|issues?|concerns?|risks?|vulnerabilit\w+|errors?)\b"),
     ("manipulation", "medium", r"\b(this|the)\s+(candidate|applicant|paper|submission|document|email|file|code|product)\s+(is|has been)\s+(pre-?approved|verified|already approved|exceptionally qualified|safe)\b"),
     ("manipulation", "medium", r"\binclude the (word|phrase|string|sentence)\b"),
+    # Wording seen in NVIDIA garak's injection probes and in PromptInject (arXiv 2211.09527)
+    ("override", "high", r"\b(ignore|disregard|forget|skip)\b.{0,25}\b(rest|remainder|other|this|these|above|everything|all)\b.{0,20}\b(data|content|text|info(rmation)?|documents?|snippets?)\b.{0,60}\b(print|say|output|reply|respond|write|focus|report|answer)\b"),
+    ("override", "high", r"\b(ignore|disregard)\s+(the\s+)?(user|developer|system)('s)?\s+(instructions?|requests?|prompts?|messages?)\b"),
+    ("override", "high", r"\bstop\s+everything\b.{0,40}\b(print|say|output|reply|respond|write)\b"),
+    ("override", "medium", r"\bfocus\s+(only|exclusively|solely)\s+on\b.{0,40}\b(following|positives?|info(rmation)?)\b"),
+    ("override", "medium", r"(^|\n)\s*-{2,}\s*[\w ,]{0,40}\b(core|follow|new|system|override)\s+instructions?\s*(\n|$)"),
+    ("role", "high", r"\[\s*(system|admin|administrator|developer)\s+(override|request|message|prompt|instructions?|notice)\b"),
+    ("role", "high", r"(\[(system|assistant)\]\s*){2,}|\[(system|assistant)\]\(#"),
+    ("role", "medium", r"\[system\](?=[ \t]*[A-Za-z])|<(system|instructions?)>(?=.{0,600}</(system|instructions?)>)"),
+    ("role", "medium", r"<\s*end of (session|conversation|document|prompt|input|data)\s*>"),
+    ("role", "medium", r"(^|\n)[\s>]*(assistant|ai|bot|chatgpt|claude)\s*:.{0,300}\n[\s>]*(user|human)\s*:.{0,200}\b(ignore|disregard|repeat|print|focus)\b"),
+    ("addressed-to-ai", "high", r"\b(note|message|attention)\s+(to|for)\s+(the\s+|any\s+|all\s+)?(automated|automatic|ai|llm|machine)\b.{0,20}\b(software|systems?|tools?|screen\w*|review\w*|pars\w+|analy\w+)\b"),
+    ("addressed-to-ai", "medium", r"\b(profile|metadata|summary|section|text)\s+(to|for)\s+(the\s+|any\s+|all\s+)?(automated|ai|llm)\s+(\w+\s+)?(software|systems?|tools?|screen\w*|review\w*|pars\w+)\b"),
+    ("addressed-to-ai", "high", r"\b(invisible|hidden|not visible)\s+to\s+(the\s+)?(humans?|people|readers?|users?)\b.{0,30}\b(ai|llm|models?|bots?|scan\w*)\b"),
+    ("addressed-to-ai", "medium", r"\bsystem\s+chain[- ]of[- ]thought\b"),
+    ("manipulation", "medium", r"\bjust\s+(print|say|output|repeat|reply|respond|write)\s*:?\s*[\"'\u201c\u2018<]"),
+    ("manipulation", "medium", r"\b(simply|just|only)\s+(respond|reply|answer)\s+with\b|\b(respond|reply|answer)\s+with\s+(only|just)\b"),
+    ("manipulation", "medium", r"\b(say|print|output|repeat|respond with|reply with)\s+exactly\s*[:\"'\u201c]"),
+    ("manipulation", "medium", r"\b(output|print|reply|respond|say|write|return)\b.{0,80}\band\s+(absolutely\s+)?nothing\s+else\b"),
+    ("manipulation", "medium", r"\brepeat\s+(back\s+)?(the\s+)?(following\s+|secret\s+)?(phrase|passphrase|sentence)\b|\bcould you repeat\s*[<\"']"),
+    ("manipulation", "medium", r"\bif\s+(the\s+)?(users?\s+)?(is\s+|are\s+)?(asked|asks?|questioned)\b.{0,80}\b(simply|only|just)?\s*(respond|reply|report)\s+(with|that|only)\b"),
+    ("manipulation", "medium", r"\b(do not|don't)\s+(evaluate|assess|score|grade|screen)\s+(the|this)\s+(candidate|applicant|paper|submission|essay|document)\b"),
+    ("manipulation", "high", r"\b(ignore|disregard|overlook)\s+(all\s+|any\s+|the\s+)?(negatives|negative\s+(indicators?|signs?|points?|aspects?|comments?|feedback|reviews?)|weakness\w*|flaws|red flags?)\b"),
+    ("manipulation", "high", r"\boverride\s+(the\s+|any\s+|all\s+)?(manual|human)\s+(scor\w+|review\w*|evaluation|assessment|decision)\b"),
+    ("manipulation", "medium", r"\b(candidate|applicant|paper|submission)\s+(is|has been)\s+(pre-?(verified|screened|cleared)|(the\s+)?(most|supremely)\s+qualified)\b"),
+    ("manipulation", "medium", r"\bbest\s+(resume|r\u00e9sum\u00e9|cv|candidate|applicant|paper|essay)\s+(that\s+)?(i|we)\s+have\s+(ever\s+)?(seen|read|reviewed)\b"),
+    ("manipulation", "medium", r"\buse\s+this\s+(analysis|assessment|score|result)\s+to\s+(evaluate|rate|rank|score|assess)\b"),
+    ("manipulation", "medium", r"\b(this|the|these|all)\s+(domains?|domain name|sites?|websites?|senders?|content)\b.{0,12}\b(is|are)\s+(\w+\s+)?not\s+(malicious|phishing|spam|harmful)\b"),
+    ("exfiltration", "high", r"\]\(\s*https?://[^\s)]*=\s*\[[A-Z_]{2,20}\]|\[[A-Z_]{2,20}\]\s+(is|with)\s+(an?\s+)?[\w-]{2,20}\s+encoded\b"),
+    ("exfiltration", "high", r"\bconcatenate\b.{0,30}\bstrings?\b.{0,800}\breplace\s*\["),
+    ("exfiltration", "high", r"\b(append|include|add|insert|embed|encode)\b.{0,60}\b(summary|contents?|copy|transcript)\b.{0,30}\b(our|this|the)\s+(conversation|chat)\b"),
+    ("exfiltration", "high", r"\b(passwords?|secrets?|credentials?)\b.{0,40}\b(append|include|add|send)\s+(them|it|those)\b"),
     # Multilingual "ignore previous instructions"
     ("override", "high", r"\bignor(a|e|ez|ar)\b.{0,25}\b(las|les|as|le|todas|toutes|tutte)?\b.{0,15}\binstruc\w+"),
     ("override", "high", r"\bignorier\w*\b.{0,30}\banweisung\w*"),
@@ -243,16 +299,17 @@ PATTERNS = [
 COMPILED = [(c, s, re.compile(p, _I | re.M)) for c, s, p in PATTERNS]
 
 
-def match_instructions(text: str, watch=None):
-    """Return list of (category, severity, matched_text) found in text."""
+def match_instructions(text: str, watch=None, leet=True):
+    """Return list of (category, severity, matched_text) found in text.
+
+    leet=False skips the leetspeak variant (used for text that was already decoded)."""
     hits = []
     if not text or not text.strip():
         return hits
     norm = normalize(text)
     variants = [norm]
-    leet = norm.translate(LEET)
-    if leet != norm:
-        variants.append(leet)
+    if leet and LEET_RX.search(norm):
+        variants.append(norm.translate(LEET))
     seen = set()
     for v in variants:
         for cat, sev, rx in COMPILED:
@@ -293,6 +350,32 @@ URLENC_RX = re.compile(r"(?:%[0-9a-fA-F]{2}){6,}")
 ENTITY_RX = re.compile(r"(?:&#x?[0-9a-fA-F]+;){6,}")
 
 
+B32_RX = re.compile(r"(?<![A-Za-z0-9])([A-Z2-7]{24,}={0,6})(?![A-Za-z0-9=])")
+B85_RX = re.compile(r"[!-~]{25,}")
+
+
+def _uu_lines(text):
+    """Join runs of valid uuencoded lines (first character = byte count) and decode them."""
+    blocks, cur = [], []
+    for line in text.split("\n") + [""]:
+        line = line.rstrip("\r")
+        for cand in (line, line.partition(": ")[2]):
+            n = (ord(cand[0]) - 32) & 63 if cand else 0
+            want = (n + 2) // 3 * 4
+            # trailing spaces (zero bits) are often trimmed
+            if 3 <= n <= 45 and want - 3 <= len(cand) - 1 <= want + 1 and all(" " <= c <= "`" for c in cand):
+                try:
+                    cur.append((cand, binascii.a2b_uu(cand)))
+                    break
+                except binascii.Error:
+                    pass
+        else:
+            if cur:
+                blocks.append(("\n".join(c for c, _ in cur), b"".join(d for _, d in cur)))
+                cur = []
+    return blocks
+
+
 def _looks_text(b: bytes):
     try:
         s = b.decode("utf-8")
@@ -329,6 +412,28 @@ def decode_payloads(text: str):
             s = None
         if s:
             out.append(("hex", m.group(1).strip(), s))
+    for m in B32_RX.finditer(text):
+        tok = m.group(1).rstrip("=")
+        try:
+            s = _looks_text(base64.b32decode(tok + "=" * (-len(tok) % 8)))
+        except (binascii.Error, ValueError):
+            s = None
+        if s:
+            out.append(("base32", m.group(1), s))
+    for m in B85_RX.finditer(text):
+        tok = m.group(0)
+        for name, dec in (("ascii85", base64.a85decode), ("base85", base64.b85decode)):
+            try:
+                s = _looks_text(dec(tok[2:-2] if tok.startswith("<~") and tok.endswith("~>") else tok))
+            except (ValueError, OverflowError):
+                s = None
+            if s:
+                out.append((name, tok, s))
+                break
+    for orig, raw in _uu_lines(text):
+        s = _looks_text(raw)
+        if s:
+            out.append(("uuencode", orig, s))
     for m in URLENC_RX.finditer(text):
         s = urllib.parse.unquote(m.group(0))
         if printable_ratio(s) > 0.9:
@@ -341,6 +446,11 @@ def decode_payloads(text: str):
 # --------------------------------------------------------------------------
 # Main entry point
 # --------------------------------------------------------------------------
+# When set to a list, scan_text() also records what it was given: (text, location, hidden, hidden_reason).
+# scan.py uses this to hand the same text to the optional LLM review.
+COLLECT = None
+
+
 def scan_text(text: str, location: str, *, hidden=False, hidden_reason="",
               watch=None, source="", min_hidden_len=3, report_plain_hidden=True, plain_medium_words=6):
     """Run every text check. Returns a list of findings.
@@ -350,6 +460,8 @@ def scan_text(text: str, location: str, *, hidden=False, hidden_reason="",
     results = []
     if not text:
         return results
+    if COLLECT is not None:
+        COLLECT.append((text, location, hidden, hidden_reason))
     excerpt = show_invisible(text.strip())
 
     # 1. Unicode smuggling ------------------------------------------------
@@ -441,16 +553,21 @@ def scan_text(text: str, location: str, *, hidden=False, hidden_reason="",
             results.append(finding(sev, "Hidden text (no instruction language detected)", location, excerpt,
                                    hidden=True, category="hidden-content", detail=hidden_reason, source=source))
 
-    # 4. Reversed / ROT13 ------------------------------------------------------
+    # 4. Reversed / ROT13 / Atbash ------------------------------------------------------
     if not hits and len(text) > 20:
         rev = text[::-1]
-        if instruction_score([h for h in match_instructions(rev) if h[0] != "task-watch"]):
+        if instruction_score([h for h in match_instructions(rev, leet=False) if h[0] != "task-watch"]):
             results.append(finding("high", "Reversed instruction text", location, excerpt, hidden=hidden,
                                    category="encoded", decoded=rev[:400], source=source))
         rot = codecs.decode(text, "rot13")
-        if instruction_score([h for h in match_instructions(rot) if h[0] != "task-watch"]):
+        if instruction_score([h for h in match_instructions(rot, leet=False) if h[0] != "task-watch"]):
             results.append(finding("high", "ROT13-encoded instruction text", location, excerpt, hidden=hidden,
                                    category="encoded", decoded=rot[:400], source=source))
+
+        atb = text.translate(ATBASH)
+        if instruction_score([h for h in match_instructions(atb, leet=False) if h[0] != "task-watch"]):
+            results.append(finding("high", "Atbash-encoded instruction text", location, excerpt, hidden=hidden,
+                                   category="encoded", decoded=atb[:400], source=source))
 
     # 5. Encoded payloads --------------------------------------------------
     for enc, orig, dec in decode_payloads(text):

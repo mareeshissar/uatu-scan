@@ -94,13 +94,14 @@ def _plumber_layer(path, label, watch, views_dir):
     try:
         pdf = pdfplumber.open(path)
     except Exception as e:
-        return [finding("info", "pdfplumber could not open the PDF", label, str(e))], False, {}
+        return [finding("medium", "Not fully scanned: PDF is damaged or password-protected (render check)", label, str(e),
+                        source="scan")], False, {}
     rendered_any = False
     placements = {}  # (page number, image name) -> list of (reason, x, y)
     with pdf:
         if len(pdf.pages) > MAX_PAGES:
-            findings.append(finding("info", f"Only the first {MAX_PAGES} of {len(pdf.pages)} pages were checked", label,
-                                    source="pdf"))
+            findings.append(finding("medium", f"Not fully scanned: only the first {MAX_PAGES} of {len(pdf.pages)} pages", label,
+                                    source="scan"))
         for pno, page in enumerate(pdf.pages[:MAX_PAGES], 1):
             plabel = f"{label} › page {pno}"
             try:
@@ -220,12 +221,13 @@ def _pypdf_layer(path, label, watch, embedded_cb, rendered, placements):
     try:
         reader = pypdf.PdfReader(path)
     except Exception as e:
-        return [finding("info", "pypdf could not open the PDF", label, str(e))]
+        return [finding("medium", "Not fully scanned: PDF is damaged or password-protected (structure check)", label, str(e),
+                        source="scan")]
     if reader.is_encrypted:
         try:
             reader.decrypt("")
         except Exception:
-            return [finding("medium", "Encrypted PDF; content could not be inspected", label)]
+            return [finding("medium", "Not scanned: password-protected PDF", label, source="scan")]
     root = _resolve(reader.trailer["/Root"])
     # metadata
     try:
@@ -440,14 +442,14 @@ def scan_pdf(path, label, watch=None, embedded_cb=None, views_dir=None):
         if hasattr(path, "seek"):
             path.seek(0)
     else:
-        findings.append(finding("info", "pdfplumber not installed: render-and-compare check skipped", label,
-                                detail="pip install pdfplumber"))
+        findings.append(finding("medium", "Not fully scanned: pdfplumber not installed, render-and-compare check skipped", label,
+                                source="scan", detail="pip install pdfplumber"))
     if not rendered:
         findings.append(finding("info", "Pages could not be rendered; hidden-text check relies on colour and structure only",
                                 label, source="pdf"))
     if pypdf is not None:
         findings += _pypdf_layer(path, label, watch, embedded_cb, rendered, placements)
     else:
-        findings.append(finding("info", "pypdf not installed: structural PDF checks skipped", label,
-                                detail="pip install pypdf"))
+        findings.append(finding("medium", "Not fully scanned: pypdf not installed, structural PDF checks skipped", label,
+                                source="scan", detail="pip install pypdf"))
     return findings

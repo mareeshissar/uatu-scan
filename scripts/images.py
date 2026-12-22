@@ -134,12 +134,12 @@ def _faint(img):
 
 def scan_image(data, label, watch=None, views_dir=None):
     if Image is None:
-        return [finding("info", "Pillow not installed: image not checked", label, detail="pip install pillow")]
+        return [finding("medium", "Not scanned: image (Pillow not installed)", label, detail="pip install pillow", source="scan")]
     try:
         img = Image.open(io.BytesIO(data))
         img.load()
     except Exception as e:
-        return [finding("info", "Could not decode image", label, str(e)[:200])]
+        return [finding("medium", "Not scanned: image could not be decoded", label, str(e)[:200], source="scan")]
     findings, views = [], []
     stem = _stem(label)
 
@@ -186,7 +186,7 @@ def scan_data_uris(text, label, watch=None, views_dir=None):
     findings = []
     for i, m in enumerate(DATA_URI_RX.finditer(text), 1):
         if i > 50:
-            findings.append(finding("info", "More than 50 embedded data: images; rest not checked", label))
+            findings.append(finding("medium", "Not fully scanned: only the first 50 embedded data: images", label, source="scan"))
             break
         line = text.count("\n", 0, m.start()) + 1
         loc = f"{label}, line {line}, embedded data: image #{i}"

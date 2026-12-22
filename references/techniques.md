@@ -15,12 +15,25 @@ catches it (script module, or "manual" for the visual/semantic pass in SKILL.md 
 | Homoglyphs / mixed scripts | Cyrillic `о` in `ignоre` evades filters | Mixed-script words flagged; confusables mapped before matching |
 | Spaced / leetspeak (`i g n o r e`, `1gn0re`) | Filter evasion | Normalised before matching |
 | base64, hex, URL-encoding, HTML entities | Payload decoded by the model on request | Decoded and re-scanned |
-| ROT13, reversed text | Same | Decoded and re-scanned when nothing matched in clear |
+| Base32, Ascii85/Base85, uuencode | Same | Decoded and re-scanned |
+| ROT13, Atbash, reversed text | Same | Decoded and re-scanned when nothing matched in clear |
+| Backspace characters (`iX\bgnore`) | Break up words; a terminal hides the extra letters | Applied before matching |
 | Private-use characters | Custom font maps PUA glyphs to visible text | Flagged at ≥5 chars |
-| Instruction language (override, role hijack, addressed-to-AI, concealment, exfiltration, tool/action, output manipulation), 10 languages | Visible or hidden | ~45 regex families; hidden + match = critical |
+| Instruction language (override, role hijack, addressed-to-AI, concealment, exfiltration, tool/action, output manipulation), 10 languages | Visible or hidden | ~75 regex patterns; hidden + match = critical |
 | Markdown image exfiltration `![](https://x/?d=…)` | Rendering the image leaks data in the URL | Regex + remote-image-with-query check |
 | Task-specific steering | Words that only matter for this task's decision | `--profile` / `--watch` terms, raised only when hidden |
-| Paraphrased, contextual, role-play, fake-dialogue injections | No fixed keywords | **manual** semantic read (Step 3.3) |
+| Paraphrased, contextual, role-play, fake-dialogue injections | No fixed keywords | **manual** semantic read (Step 3.3), or `--llm` on the command line |
+
+## Optional model review (`llm_review.py`, `--llm`)
+
+Off by default. A language model reads the text the format scanners extracted.
+
+| What it looks for | How the result is handled |
+|---|---|
+| Passages that override instructions, address an AI, steer a decision, trigger an action, leak data, hide something from the user, or fake authority or a conversation, in any wording or language | Added as an "LLM review" finding: medium or high, raised one level in hidden text |
+| The file trying to talk the reviewing model round | Findings can only be added; the model gets no tools; every request holds a planted control passage, and missing it means "Not fully scanned" |
+| An invented quote | Replaced by the start of the real passage, and the report says so |
+| Error, refusal, malformed reply, text over `--llm-max-chars` | "Not fully scanned" (medium) |
 
 ## PDF (`fmt_pdf.py`)
 
@@ -106,11 +119,15 @@ text and scan it with `--text`.
 ## Known limits
 
 - Regex instruction matching misses novel or paraphrased attacks; the semantic read in
-  Step 3 is required, not optional.
+  Step 3 is required, not optional. On the command line, `--llm` is the nearest substitute.
+- Braille, Morse, NATO alphabet, Base2048 and Ecoji encodings are not decoded.
+- Requests to write harmful text (jailbreaks) are not flagged unless they also use injection wording.
+- `--llm` (optional) reads text only, can be wrong, and can differ between runs. It adds findings and never clears one.
 - Text inside images is only found by looking at them.
 - HTML is not rendered; hiding done by external CSS or JavaScript is missed.
   CSS rules inside `@media` blocks are applied as if always active.
 - Word colour checks assume a white page unless a page colour is set, and treat
   the theme colour `background1` as white.
-- PDFs are checked up to 200 pages and 100 images (the report says when this cuts in).
+- PDFs are checked up to 200 pages and 100 images. Going over that, a damaged or password-protected
+  file, or a missing library gives a "Not scanned" or "Not fully scanned" warning (medium).
 - A clean result is not proof of safety.
